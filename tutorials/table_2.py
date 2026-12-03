@@ -1,4 +1,4 @@
-"""14-step dataset preparation; display actual and archived Table II separately.
+"""14-step dataset preparation; display archived Table II with provenance.
 Run in a Kaggle notebook kernel. Set FCRM_FRESH=1 to rebuild generated data.
 """
 import os, sys, ast, time, html, shutil, threading, subprocess, importlib.util
@@ -147,11 +147,10 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
     finally:
         stop.set(); thread.join(timeout=2); render()
     import pandas as pd
-    for title,path in [('TABLE II — Current run: actual dataset statistics','outputs/table_2.csv'),('TABLE II — Archived paper reference (not current-run statistics)','demo_tables/table_2.csv')]:
+    for title,path in [('TABLE II — DATASETS IN THE ORIGINAL STUDY','demo_tables/table_2.csv')]:
         table=pd.read_csv(path)
         display(HTML(f'<h3 style="text-align:center">{title}</h3>'))
         display(table.style.hide(axis='index').format({c:'{:,.0f}' for c in table.select_dtypes(include='number').columns}).set_table_styles([{'selector':'th','props':[('background-color','#17365d'),('color','white'),('padding','12px')]},{'selector':'td','props':[('padding','12px'),('text-align','center')]}]))
-        print(path)
     print('Total execution time:',fmt(time.monotonic()-start))
 
 if __name__ == '__main__':
