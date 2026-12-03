@@ -1,3 +1,35 @@
+"""14-step dataset preparation; display actual and archived Table II separately.
+Run in a Kaggle notebook kernel. Set FCRM_FRESH=1 to rebuild generated data.
+"""
+import os, sys, ast, time, html, shutil, threading, subprocess, importlib.util
+from pathlib import Path
+from IPython.display import display, HTML
+
+ROOT = Path('/kaggle/working/VulFusion-AWAF-Kaggle')
+REPO = 'https://github.com/hlvnin88/VulFusion-AWAF-Kaggle.git'
+DATASETS = ['juliet', 'bigvul', 'nvd']
+STEPS = ['Check GPU environment', 'Synchronize GitHub repository', 'Verify project structure', 'Install dependencies', 'Verify experimental environment', 'Build and validate Tree-sitter', 'Initialize dataset sources', 'Configure download progress', 'Download and extract datasets', 'Verify raw datasets', 'Configure preprocessing progress', 'Preprocess datasets', 'Verify processed datasets', 'Export reference Table II']
+
+def main():
+    os.environ.update(PYTHONUNBUFFERED='1', HF_HUB_DISABLE_PROGRESS_BARS='0')
+    statuses = ['pending'] * 14
+    durations = [0.] * 14
+    logs = []
+    lock = threading.RLock()
+    stop = threading.Event()
+    start = step_start = time.monotonic()
+    activity = 'Initializing...'
+    dashboard = display(HTML('<b>Initializing FCRM-AWAF...</b>'), display_id=True)
+    def fmt(s):
+        s = int(s)
+        return f'{s//3600:02d}:{s%3600//60:02d}:{s%60:02d}'
+    def log(s):
+        with lock:
+            logs.append(str(s))
+            del logs[:-200]
+    def render():
+        with lock:
+            done = statuses.count('completed'); pct = done/14*100
             colors = dict(completed='#16803c', running='#d97706', pending='#888888', failed='#dc2626')
             symbols = dict(completed='✓', running='◉', pending='●', failed='✗')
             rows = ''
