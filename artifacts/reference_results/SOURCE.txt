@@ -1,0 +1,1 @@
+Reference values from CĐ2.doc and archived CSV tables. Not results of new training.
