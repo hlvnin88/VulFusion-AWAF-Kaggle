@@ -1,7 +1,8 @@
 """14-step dataset preparation; display measured Table II.
 Run in a Kaggle notebook kernel. Set FCRM_FRESH=1 to rebuild generated data.
 """
-import os, sys, ast, time, html, shutil, threading, subprocess, importlib.util
+import os, sys, ast, time, html, shutil, threading, subprocess, importlib.util, json, re, statistics
+from datetime import datetime, timedelta
 from pathlib import Path
 from IPython.display import display, HTML
 
@@ -12,6 +13,21 @@ STEPS = ['Check GPU environment', 'Verify repository version', 'Verify project s
 
 def main():
     os.environ.update(PYTHONUNBUFFERED='1', HF_HUB_DISABLE_PROGRESS_BARS='0')
+    history_path = ROOT / 'outputs' / 'table_2_timing.json'
+    fresh = os.environ.get('FCRM_FRESH') == '1'
+    mode = 'fresh' if fresh else 'cached'
+    try:
+        timing_history = json.loads(history_path.read_text(encoding='utf-8'))
+        if not isinstance(timing_history, dict):
+            timing_history = {}
+    except (OSError, ValueError):
+        timing_history = {}
+    samples = [r for r in timing_history.get(mode, [])
+               if isinstance(r, list) and len(r) == len(STEPS)
+               and all(isinstance(v, (int, float)) and 0 <= v < 1e7 for v in r)]
+    estimates = [statistics.median(r[i] for r in samples) if samples else None
+                 for i in range(len(STEPS))]
+    subtask = {'name': None, 'eta': None, 'updated': None}
     statuses = ['pending'] * 14
     durations = [0.] * 14
     logs = []
@@ -21,23 +37,49 @@ def main():
     activity = 'Initializing...'
     dashboard = display(HTML('<b>Initializing FCRM-AWAF...</b>'), display_id=True)
     def fmt(s):
-        s = int(s)
+        if s is None: return "Estimating..."
+        s = max(0, int(s))
         return f'{s//3600:02d}:{s%3600//60:02d}:{s%60:02d}'
     def log(s):
         with lock:
             logs.append(str(s))
             del logs[:-200]
+            # tqdm reports remaining time for its own loop, not the whole step.
+            m = re.search(r'^(.*?)\s*:\s*\d+%.*?\[([\d:]+)<([\d:]+),', str(s))
+            if m:
+                seconds = 0
+                for part in m.group(3).split(':'):
+                    seconds = seconds * 60 + int(part)
+                subtask.update(name=m.group(1), eta=seconds, updated=time.monotonic())
     def render():
         with lock:
             done = statuses.count('completed'); pct = done/14*100
             colors = dict(completed='#16803c', running='#d97706', pending='#888888', failed='#dc2626')
             symbols = dict(completed='✓', running='◉', pending='●', failed='✗')
             rows = ''
+            now = time.monotonic()
+            remaining = []
             for i, (title, state) in enumerate(zip(STEPS, statuses)):
                 duration = fmt(time.monotonic()-step_start) if state=='running' else fmt(durations[i]) if state=='completed' else ''
-                rows += f'<tr style="color:{colors[state]}"><td style="padding:8px">{symbols[state]}</td><td>STEP {i+1:02d}: {title}</td><td>{state.capitalize()}</td><td>{duration}</td></tr>'
+                eta = None
+                if state == 'completed': eta = 0
+                elif state == 'running' and estimates[i] is not None:
+                    # If the historical estimate is exceeded, avoid a false zero ETA.
+                    left = estimates[i] - (now - step_start)
+                    eta = left if left > 0 else None
+                elif state == 'pending': eta = estimates[i]
+                remaining.append(eta)
+                rows += f'<tr style="color:{colors[state]}"><td style="padding:8px">{symbols[state]}</td><td>STEP {i+1:02d}: {title}</td><td>{state.capitalize()}</td><td>{duration or "—"}</td><td>{fmt(eta)}</td></tr>'
+            overall = sum(remaining) if all(x is not None for x in remaining) else None
+            if 'failed' in statuses: overall = None
+            elapsed = now - start
+            finish = (datetime.now().astimezone() + timedelta(seconds=overall)).strftime('%H:%M:%S %Z') if overall is not None else 'Estimating...'
+            sub_eta = subtask['eta']
+            if sub_eta is not None:
+                sub_eta = max(0, sub_eta - (now - subtask['updated']))
+            sub_html = (f"<p><b>Active subtask:</b> {html.escape(subtask['name'])} | Remaining: {fmt(sub_eta)}</p>" if subtask['name'] and 'running' in statuses else '')
             tail = html.escape('\n'.join(logs[-18:]))
-            dashboard.update(HTML(f'''<div style="font-family:Arial;border:1px solid #ddd;border-radius:12px;padding:24px;max-width:1100px;background:white;color:#222"><h2>FCRM-AWAF</h2><p>Dataset Preparation and Preprocessing</p><hr><h3>Execution Progress</h3><table style="width:100%;font-size:14px">{rows}</table><hr><b>Overall Progress: {pct:.2f}%</b><div style="background:#e5e7eb;height:17px;border-radius:12px;margin-top:12px"><div style="background:#16a34a;height:100%;width:{pct}%;border-radius:12px"></div></div><p>{done}/14 steps completed</p><p><b>Current activity:</b> {html.escape(activity)}</p><p><b>Elapsed time:</b> {fmt(time.monotonic()-start)}</p><hr><h3>Live Execution Log</h3><pre style="background:#f3f4f6;padding:14px;white-space:pre-wrap;max-height:300px;overflow:auto;color:#333">{tail}</pre></div>'''))
+            dashboard.update(HTML(f'''<div style="font-family:Arial;border:1px solid #ddd;border-radius:12px;padding:24px;max-width:1100px;background:white;color:#222"><h2>FCRM-AWAF</h2><p>Dataset Preparation and Preprocessing</p><hr><h3>Execution Progress</h3><table style="width:100%;font-size:14px"><tr><th></th><th>Execution step</th><th>Status</th><th>Elapsed</th><th>Remaining (history)</th></tr>{rows}</table><hr><b>Overall Progress: {pct:.2f}%</b><div style="background:#e5e7eb;height:17px;border-radius:12px;margin-top:12px"><div style="background:#16a34a;height:100%;width:{pct}%;border-radius:12px"></div></div><p>{done}/14 steps completed</p><p><b>Current activity:</b> {html.escape(activity)}</p><p><b>Elapsed time:</b> {fmt(time.monotonic()-start)}</p><p><b>Estimated remaining:</b> {fmt(overall)} | <b>Estimated total:</b> {fmt(elapsed+overall if overall is not None else None)}</p><p><b>Estimated finish (kernel timezone):</b> {finish}</p><p>ETA basis: {len(samples)} previous {mode} runs. Unknown or exceeded estimates remain unestimated.</p>{sub_html}<hr><h3>Live Execution Log</h3><pre style="background:#f3f4f6;padding:14px;white-space:pre-wrap;max-height:300px;overflow:auto;color:#333">{tail}</pre></div>'''))
     def run(cmd, env=None):
         cmd = list(map(str, cmd)); log('$ '+' '.join(cmd))
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', bufsize=1, env=env or os.environ.copy())
@@ -128,11 +170,16 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
     thread=threading.Thread(target=refresh,daemon=True); thread.start()
     try:
         for i,fn in enumerate([s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14]):
-            step_start=time.monotonic(); activity=STEPS[i]; statuses[i]='running'; render()
+            step_start=time.monotonic(); activity=STEPS[i]; statuses[i]='running'; subtask.update(name=None, eta=None, updated=None); render()
             try: fn()
             except BaseException as exc: statuses[i]='failed'; activity=str(exc); log(f'ERROR: {exc}'); raise
             durations[i]=time.monotonic()-step_start; statuses[i]='completed'; log(f'STEP {i+1:02d} completed.'); render()
         activity='All 14 steps completed successfully.'
+        history_path.parent.mkdir(parents=True, exist_ok=True)
+        timing_history[mode] = (samples + [durations.copy()])[-10:]
+        tmp = history_path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(timing_history, indent=2), encoding='utf-8')
+        tmp.replace(history_path)
     finally:
         stop.set(); thread.join(timeout=2); render()
     import pandas as pd
