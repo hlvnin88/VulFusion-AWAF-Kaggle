@@ -3,6 +3,7 @@ import os
 import argparse
 import hashlib
 import csv
+from tqdm import tqdm
 from src.utils import load_jsonl, write_jsonl, ensure_dir
 
 
@@ -16,8 +17,8 @@ def norm_lang(x):
 
 
 def process(rows):
-    out, seen = [], set()
-    for r in rows:
+    out, seen, conflicts = {}, {}, set()
+    for r in tqdm(rows,desc='Preprocess samples'):
         code = str(r.get("code", "")).strip()
         if len(code) < 10:
             continue
@@ -26,11 +27,12 @@ def process(rows):
             continue
         label = 1 if int(r.get("label", 0)) > 0 else 0
         h = hashlib.md5((lang + "::" + code).encode("utf-8")).hexdigest()
-        if h in seen:
-            continue
-        seen.add(h)
-        out.append({"code": code, "label": label, "language": lang})
-    return out
+        if h in seen and seen[h] != label:
+            conflicts.add(h)
+        seen[h] = label
+        out[h] = {"code": code, "label": label, "language": lang}
+    print(f"Conflicting duplicate groups removed: {len(conflicts)}")
+    return [r for h,r in out.items() if h not in conflicts]
 
 
 def main():
@@ -53,7 +55,7 @@ def main():
         write_jsonl(os.path.join(args.out_dir, f"{name}.jsonl"), rows)
         counts[name] = len(rows)
         pos = sum(r["label"] == 1 for r in rows)
-        stats.append([{"juliet":"Juliet", "bigvul":"Big-Vul", "nvd":"NVD"}[name], pos, len(rows)-pos, len(rows)])
+        stats.append([{"juliet":"Juliet", "bigvul":"Big-Vul", "nvd":"SecVulEval (NVD substitute)"}[name], pos, len(rows)-pos, len(rows)])
         print(f"[OK] {name}: {len(rows)}")
 
     if args.strict and any(v == 0 for v in counts.values()):

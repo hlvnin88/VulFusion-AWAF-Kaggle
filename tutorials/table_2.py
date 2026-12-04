@@ -1,14 +1,14 @@
-"""14-step dataset preparation; display archived Table II with provenance.
+"""14-step dataset preparation; display measured Table II.
 Run in a Kaggle notebook kernel. Set FCRM_FRESH=1 to rebuild generated data.
 """
 import os, sys, ast, time, html, shutil, threading, subprocess, importlib.util
 from pathlib import Path
 from IPython.display import display, HTML
 
-ROOT = Path('/kaggle/working/VulFusion-AWAF-Kaggle')
+ROOT = Path(__file__).resolve().parents[1]
 REPO = 'https://github.com/hlvnin88/VulFusion-AWAF-Kaggle.git'
 DATASETS = ['juliet', 'bigvul', 'nvd']
-STEPS = ['Check GPU environment', 'Synchronize GitHub repository', 'Verify project structure', 'Install dependencies', 'Verify experimental environment', 'Build and validate Tree-sitter', 'Initialize dataset sources', 'Configure download progress', 'Download and extract datasets', 'Verify raw datasets', 'Configure preprocessing progress', 'Preprocess datasets', 'Verify processed datasets', 'Export reference Table II']
+STEPS = ['Check GPU environment', 'Verify repository version', 'Verify project structure', 'Install dependencies', 'Verify experimental environment', 'Build and validate Tree-sitter', 'Initialize dataset sources', 'Verify download configuration', 'Download and extract datasets', 'Verify raw datasets', 'Verify preprocessing configuration', 'Preprocess datasets', 'Verify processed datasets', 'Export measured Table II']
 
 def main():
     os.environ.update(PYTHONUNBUFFERED='1', HF_HUB_DISABLE_PROGRESS_BARS='0')
@@ -51,13 +51,10 @@ def main():
     def py(*args, env=None): run([sys.executable, '-u', *args], env)
     def s1(): run(['nvidia-smi'])
     def s2():
-        if not ROOT.exists(): run(['git','clone','--progress',REPO,ROOT])
-        else:
-            os.chdir(ROOT); run(['git','pull','--rebase','--autostash','origin','main'])
         os.chdir(ROOT); os.environ['PYTHONPATH']=str(ROOT)
         run(['git','log','-1','--oneline'])
         if os.environ.get('FCRM_FRESH')=='1':
-            for folder in ['data/raw','data/processed','data/source_cache','build']:
+            for folder in ['data/raw','data/processed','data/source_cache','data/splits','data/input_cache','build']:
                 p=ROOT/folder
                 if p.exists(): shutil.rmtree(p); log(f'Removed generated directory: {p}')
     def s3():
@@ -100,19 +97,8 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
     def s7():
         for name,url in [('Juliet','https://github.com/arichardson/juliet-test-suite-c'),('Big-Vul','https://drive.google.com/file/d/1-0VhnHBp9IGh90s2wCNjeCMuy70HPl8X/view'),('NVD substitute (SecVulEval)','https://huggingface.co/datasets/arag0rn/SecVulEval')]: log(f'{name}: {url}')
         for folder in ['data/raw','data/processed','data/source_cache','outputs']: Path(folder).mkdir(parents=True,exist_ok=True)
-    def configure(filename,replacements):
-        path=Path(filename); code=path.read_text(encoding='utf-8'); changes=0
-        for old,new in replacements:
-            if old in code: code=code.replace(old,new); changes+=1
-        if 'from tqdm import tqdm' not in code:
-            tree=ast.parse(code); at=0
-            if tree.body and isinstance(tree.body[0],ast.Expr) and isinstance(tree.body[0].value,ast.Constant) and isinstance(tree.body[0].value.value,str): at=tree.body[0].end_lineno
-            for node in tree.body:
-                if isinstance(node,ast.ImportFrom) and node.module=='__future__': at=node.end_lineno
-            lines=code.splitlines(keepends=True); lines.insert(at,'\nfrom tqdm import tqdm\n'); code=''.join(lines)
-        ast.parse(code); path.write_text(code,encoding='utf-8'); log(f'Progress configuration: {changes} loops updated.')
     def s8():
-        configure('scripts/download_data.py',[("for file in sorted((repo/'testcases').rglob('*')):","for file in tqdm(sorted((repo/'testcases').rglob('*')),desc='Extracting Juliet',unit='file',mininterval=1):"),('for r in reader:',"for r in tqdm(reader,desc='Processing Big-Vul',unit='sample',mininterval=1):"),("for r in load_dataset(NVD_REPO,revision=NVD_REV,split='train'):","for r in tqdm(load_dataset(NVD_REPO,revision=NVD_REV,split='train'),desc='Processing NVD',unit='sample',mininterval=1):"),('for name,job in jobs.items():',"for name,job in tqdm(jobs.items(),total=len(jobs),desc='Dataset download progress',unit='dataset',mininterval=1):")])
+        ast.parse(Path('scripts/download_data.py').read_text()); log('Download source syntax verified.')
     def s9(): py('scripts/download_data.py')
     def s10():
         for name in DATASETS:
@@ -125,7 +111,7 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
                     if time.monotonic()-last>=1: log(f'Checking {name}: {processed/size*100:.1f}% | {count:,} samples'); last=time.monotonic()
             log(f'{name}: 100% | {count:,} raw samples | {size/1024**2:.2f} MB')
     def s11():
-        configure('scripts/preprocess_data.py',[('for r in rows:',"for r in tqdm(rows,total=len(rows),desc='Preprocessing samples',unit='sample',mininterval=1):"),('for name in ["juliet", "bigvul", "nvd"]:', 'for name in tqdm(["juliet", "bigvul", "nvd"],desc="Overall preprocessing",unit="dataset",mininterval=1):')])
+        ast.parse(Path('scripts/preprocess_data.py').read_text()); log('Preprocessing source syntax verified.')
     def s12(): py('scripts/preprocess_data.py','--strict')
     def s13():
         for i,name in enumerate(DATASETS,1):
@@ -133,7 +119,10 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
             if not p.stat().st_size: raise RuntimeError(f'Empty processed dataset: {name}')
             log(f'Processed datasets: {100*i/len(DATASETS):.1f}% - {name}: OK')
         if not Path('outputs/table_2.csv').is_file(): raise FileNotFoundError('outputs/table_2.csv')
-    def s14(): py('generate_demo_tables.py','--table','2')
+    def s14():
+        import pandas as pd
+        t=pd.read_csv('outputs/table_2.csv'); assert len(t)==3 and (t['Vulnerable']+t['Non-vulnerable']==t['Total Samples']).all()
+        log('Measured statistics verified: outputs/table_2.csv')
     def refresh():
         while not stop.wait(1): render()
     thread=threading.Thread(target=refresh,daemon=True); thread.start()
@@ -147,7 +136,7 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
     finally:
         stop.set(); thread.join(timeout=2); render()
     import pandas as pd
-    for title,path in [('TABLE II — BENCHMARK DATASETS USED IN THIS STUDY','demo_tables/table_2.csv')]:
+    for title,path in [('TABLE II — CURRENT DATASET STATISTICS (NVD substitute: SecVulEval)','outputs/table_2.csv')]:
         table=pd.read_csv(path)
         display(HTML(f'<h3 style="text-align:center">{title}</h3>'))
         display(table.style.hide(axis='index').format({c:'{:,.0f}' for c in table.select_dtypes(include='number').columns}).set_table_styles([{'selector':'th','props':[('background-color','#17365d'),('color','white'),('padding','12px')]},{'selector':'td','props':[('padding','12px'),('text-align','center')]}]))

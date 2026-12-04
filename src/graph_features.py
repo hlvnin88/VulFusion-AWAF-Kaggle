@@ -1,41 +1,43 @@
+"""Graph-guided input construction using approximate C/C++ define-use edges."""
+import numpy as np
 import torch
 
 
-def build_graphcodebert_inputs(tokenizer, code: str, dfg_info: dict, max_len: int = 256):
-    """
-    Build đầu vào nhánh GraphCodeBERT:
-      input_ids, attention_mask, position_idx, dfg_to_code, dfg_to_dfg
-
-    Ghi chú: microsoft/graphcodebert-base khi load qua AutoModel là RoBERTa thuần.
-    position_idx truyền vào như position_ids để tương thích interface (paper gọi là
-    "structural representation"); graph-attention gốc cần codebase microsoft/CodeBERT.
-    """
-    code_tokens = tokenizer.tokenize(code)[: max_len - 2]
-    tokens = [tokenizer.cls_token] + code_tokens + [tokenizer.sep_token]
-    input_ids = tokenizer.convert_tokens_to_ids(tokens)
-
-    pad_id = tokenizer.pad_token_id
-    attn_len = len(input_ids)
-    if attn_len < max_len:
-        input_ids = input_ids + [pad_id] * (max_len - attn_len)
-
-    attention_mask = [1] * attn_len + [0] * (max_len - attn_len)
-    # convention GraphCodeBERT: pad=0, CLS=1, code=2..(khác RoBERTa)
-    position_idx = [0] + list(range(1, attn_len)) + [0] * (max_len - attn_len)
-
-    dfg = dfg_info.get("dfg", [])
-    dfg_to_code, dfg_to_dfg = [], []
-    for i, (_var, tok_idx, deps) in enumerate(dfg[:64]):
-        cpos = min(tok_idx + 1, attn_len - 1)
-        dfg_to_code.append((i, cpos))
-        for d in deps:
-            if d < 64:
-                dfg_to_dfg.append((i, d))
-
-    return {
-        "input_ids": torch.tensor(input_ids, dtype=torch.long),
-        "attention_mask": torch.tensor(attention_mask, dtype=torch.long),
-        "position_idx": torch.tensor(position_idx, dtype=torch.long),
-        "dfg_to_code": dfg_to_code,
-        "dfg_to_dfg": dfg_to_dfg,
-    }
+def build_graphcodebert_inputs(tokenizer, code, dfg_info, max_len=256):
+    enc = tokenizer(code, add_special_tokens=False, return_offsets_mapping=True,
+                    truncation=True, max_length=max_len-2)
+    ids, offsets = enc['input_ids'], enc['offset_mapping']
+    # Tree-sitter byte offsets -> Python character offsets -> BPE token spans.
+    byte_to_char = {0: 0}
+    b = 0
+    for i, c in enumerate(code):
+        b += len(c.encode('utf-8')); byte_to_char[b] = i+1
+    spans = dfg_info.get('byte_spans', [])
+    nodes = []
+    # Reserve up to 64 slots for graph nodes; only retain nodes with visible code.
+    limit = max_len-2-min(64, len(spans), max_len//4)
+    ids, offsets = ids[:limit], offsets[:limit]
+    for name, idx, deps in dfg_info.get('dfg', []):
+        if idx >= len(spans): continue
+        a,z = spans[idx]; a,z = byte_to_char[a],byte_to_char[z]
+        matches = [j+1 for j,(s,e) in enumerate(offsets) if e>s and s<z and e>a]
+        if matches and len(nodes)<min(64,max_len-len(ids)-2):
+            nodes.append((idx, matches, deps))
+    tokens = [tokenizer.cls_token_id]+ids+[tokenizer.sep_token_id]
+    n = len(tokens); end=n+len(nodes)
+    pad = tokenizer.pad_token_id
+    positions = list(range(pad+1,pad+1+n))+[0]*len(nodes)+[pad]*(max_len-end)
+    input_ids = tokens+[tokenizer.unk_token_id]*len(nodes)+[pad]*(max_len-end)
+    mask = np.zeros((max_len,max_len),dtype=bool)
+    mask[:n,:n]=True
+    mask[0,:end]=True; mask[n-1,:end]=True
+    lookup={idx:n+i for i,(idx,_,_) in enumerate(nodes)}
+    for i,(idx,links,deps) in enumerate(nodes):
+        k=n+i; mask[k,k]=True
+        mask[k,links]=True; mask[links,k]=True
+        for dep in deps:
+            if dep in lookup: mask[k,lookup[dep]]=True
+    # Avoid completely masked padding rows (especially under mixed precision).
+    for i in range(end,max_len): mask[i,i]=True
+    return {'input_ids':torch.tensor(input_ids), 'attention_mask':torch.from_numpy(mask),
+            'position_idx':torch.tensor(positions)}

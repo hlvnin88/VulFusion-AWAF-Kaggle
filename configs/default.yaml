@@ -31,3 +31,7 @@ train:
   max_len_graph: 256
   early_stopping_patience: 3
   min_delta: 1.0e-4
+
+  mixed_precision: true
+  multi_gpu: true
+  num_workers: 2

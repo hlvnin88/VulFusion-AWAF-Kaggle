@@ -4,6 +4,7 @@ import torch.nn as nn
 
 from transformers import AutoModel
 from .awaf import AWAFModule
+from src.progress import stage, component
 
 
 # ============================================================
@@ -57,16 +58,18 @@ def _encode_graph(
     position_idx_g=None
 ):
 
-    kwargs = {
-        "input_ids": input_ids_g,
-        "attention_mask": attention_mask_g
-    }
-
-    if position_idx_g is not None:
-
-        kwargs["position_ids"] = position_idx_g
-
-    return encoder(**kwargs)
+    if position_idx_g is None or attention_mask_g.ndim != 3:
+        raise ValueError("Graph-guided attention requires positions and a 3D mask")
+    embeddings = encoder.get_input_embeddings()(input_ids_g)
+    nodes = position_idx_g.eq(0)
+    tokens = position_idx_g.ge(2)
+    links = nodes.unsqueeze(2) & tokens.unsqueeze(1) & attention_mask_g.bool()
+    weights = links.to(embeddings.dtype)
+    weights = weights / weights.sum(-1, keepdim=True).clamp_min(1)
+    averaged = torch.bmm(weights, embeddings)
+    embeddings = torch.where(nodes.unsqueeze(-1), averaged, embeddings)
+    return encoder(inputs_embeds=embeddings, attention_mask=attention_mask_g,
+                   position_ids=position_idx_g)
 
 
 # ============================================================
@@ -86,20 +89,14 @@ class FCRMBase(nn.Module):
 
         super().__init__()
 
-        self.code_encoder = AutoModel.from_pretrained(
-            codebert_name
-        )
+        with stage("Initialize CodeBERT pretrained encoder"):
+            self.code_encoder = AutoModel.from_pretrained(codebert_name)
 
-        self.graph_encoder = AutoModel.from_pretrained(
-            graphcodebert_name
-        )
+        with stage("Initialize GraphCodeBERT pretrained encoder"):
+            self.graph_encoder = AutoModel.from_pretrained(graphcodebert_name, attn_implementation="eager")
 
-        self.classifier = MLPClassifier(
-            in_dim=hidden_dim,
-            hidden_dims=tuple(mlp_hidden_dims),
-            dropout=dropout,
-            num_classes=2
-        )
+        with stage("Initialize MLP classifier"):
+            self.classifier = MLPClassifier(in_dim=hidden_dim, hidden_dims=tuple(mlp_hidden_dims), dropout=dropout, num_classes=2)
 
     @staticmethod
     def _cls(output):
@@ -117,31 +114,25 @@ class FCRMBase(nn.Module):
 
         # Semantic representation
 
-        out_c = self.code_encoder(
-            input_ids=input_ids_c,
-            attention_mask=attention_mask_c
-        )
-
-        e_c = self._cls(out_c)
+        with component("CodeBERT semantic forward", input_ids_c):
+            out_c = self.code_encoder(input_ids=input_ids_c, attention_mask=attention_mask_c)
+            e_c = self._cls(out_c)
 
         # Structural representation
 
-        out_g = _encode_graph(
-            self.graph_encoder,
-            input_ids_g,
-            attention_mask_g,
-            position_idx_g
-        )
-
-        e_g = self._cls(out_g)
+        with component("GraphCodeBERT graph-guided forward", input_ids_g):
+            out_g = _encode_graph(self.graph_encoder, input_ids_g, attention_mask_g, position_idx_g)
+            e_g = self._cls(out_g)
 
         # Fixed average feature fusion
 
-        fused = (e_c + e_g) / 2.0
+        with component("Fixed average fusion (0.5 / 0.5)", e_c):
+            fused = (e_c + e_g) / 2.0
 
         # Vulnerability classification
 
-        logits = self.classifier(fused)
+        with component("MLP classification", fused):
+            logits = self.classifier(fused)
 
         return logits
 
@@ -163,24 +154,17 @@ class FCRMAWAF(nn.Module):
 
         super().__init__()
 
-        self.code_encoder = AutoModel.from_pretrained(
-            codebert_name
-        )
+        with stage("Initialize CodeBERT pretrained encoder"):
+            self.code_encoder = AutoModel.from_pretrained(codebert_name)
 
-        self.graph_encoder = AutoModel.from_pretrained(
-            graphcodebert_name
-        )
+        with stage("Initialize GraphCodeBERT pretrained encoder"):
+            self.graph_encoder = AutoModel.from_pretrained(graphcodebert_name, attn_implementation="eager")
 
-        self.awaf = AWAFModule(
-            hidden_dim
-        )
+        with stage("Initialize adaptive attention: alpha = sigmoid(W[h_c;h_g]+b)"):
+            self.awaf = AWAFModule(hidden_dim)
 
-        self.classifier = MLPClassifier(
-            in_dim=hidden_dim,
-            hidden_dims=tuple(mlp_hidden_dims),
-            dropout=dropout,
-            num_classes=2
-        )
+        with stage("Initialize MLP classifier"):
+            self.classifier = MLPClassifier(in_dim=hidden_dim, hidden_dims=tuple(mlp_hidden_dims), dropout=dropout, num_classes=2)
 
     @staticmethod
     def _cls(output):
@@ -198,33 +182,23 @@ class FCRMAWAF(nn.Module):
 
         # Semantic representation
 
-        out_c = self.code_encoder(
-            input_ids=input_ids_c,
-            attention_mask=attention_mask_c
-        )
-
-        e_c = self._cls(out_c)
+        with component("CodeBERT semantic forward", input_ids_c):
+            out_c = self.code_encoder(input_ids=input_ids_c, attention_mask=attention_mask_c)
+            e_c = self._cls(out_c)
 
         # Structural representation
 
-        out_g = _encode_graph(
-            self.graph_encoder,
-            input_ids_g,
-            attention_mask_g,
-            position_idx_g
-        )
-
-        e_g = self._cls(out_g)
+        with component("GraphCodeBERT graph-guided forward", input_ids_g):
+            out_g = _encode_graph(self.graph_encoder, input_ids_g, attention_mask_g, position_idx_g)
+            e_g = self._cls(out_g)
 
         # Adaptive attention and weighted feature fusion
 
-        fused, alpha = self.awaf(
-            e_c,
-            e_g
-        )
+        fused, alpha = self.awaf(e_c, e_g)
 
         # Vulnerability classification
 
-        logits = self.classifier(fused)
+        with component("MLP classification", fused):
+            logits = self.classifier(fused)
 
         return logits

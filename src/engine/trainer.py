@@ -8,7 +8,7 @@ from torch.optim import AdamW
 from transformers import get_linear_schedule_with_warmup
 
 from src.metrics import compute_metrics
-from src.progress import emit, ProgressTracker
+from src.progress import emit, ProgressTracker, component, stage
 
 
 class EarlyStopping:
@@ -81,6 +81,7 @@ def run_epoch(
     last_report = 0.0
 
     for batch_index, batch in enumerate(loader, 1):
+        os.environ["FCRM_TRACE_BATCH"] = "1" if batch_index == 1 else "0"
 
         ids_c = batch["input_ids_c"].to(device)
         msk_c = batch["attention_mask_c"].to(device)
@@ -111,13 +112,15 @@ def run_epoch(
                     pos_g
                 )
 
-                loss = criterion(logits, y)
+                with component("Calculate classification loss", logits):
+                    loss = criterion(logits, y)
 
             if training:
 
                 if amp:
 
-                    scaler.scale(loss).backward()
+                    with component("Backward pass", logits):
+                        scaler.scale(loss).backward()
 
                     scaler.unscale_(optimizer)
 
@@ -128,8 +131,9 @@ def run_epoch(
 
                     old_scale = scaler.get_scale()
 
-                    scaler.step(optimizer)
-                    scaler.update()
+                    with component("Optimizer update", logits):
+                        scaler.step(optimizer)
+                        scaler.update()
 
                     if (
                         scheduler is not None
@@ -140,14 +144,16 @@ def run_epoch(
 
                 else:
 
-                    loss.backward()
+                    with component("Backward pass", logits):
+                        loss.backward()
 
                     torch.nn.utils.clip_grad_norm_(
                         model.parameters(),
                         1.0
                     )
 
-                    optimizer.step()
+                    with component("Optimizer update", logits):
+                        optimizer.step()
 
                     if scheduler is not None:
 
@@ -198,6 +204,7 @@ def run_epoch(
 
             last_report = now
 
+    os.environ["FCRM_TRACE_BATCH"] = "0"
     avg_loss = total_loss / max(total_samples, 1)
 
     metrics = compute_metrics(
@@ -320,10 +327,8 @@ def train_engine(
 
             emit("checkpoint_start", epoch=epoch)
 
-            torch.save(
-                model.state_dict(),
-                ckpt_path
-            )
+            torch.save((model.module if isinstance(model, nn.DataParallel) else model).state_dict(), ckpt_path + ".tmp")
+            os.replace(ckpt_path + ".tmp", ckpt_path)
 
             best_epoch = epoch
 
@@ -390,7 +395,7 @@ def train_engine(
         best_epoch=best_epoch
     )
 
-    model.load_state_dict(
+    (model.module if isinstance(model, nn.DataParallel) else model).load_state_dict(
         torch.load(
             ckpt_path,
             map_location=device

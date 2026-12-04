@@ -40,3 +40,5 @@ train:
   min_delta: 1.0e-4
 
   mixed_precision: true
+  multi_gpu: true
+  num_workers: 2

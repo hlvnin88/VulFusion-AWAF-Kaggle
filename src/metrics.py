@@ -16,14 +16,10 @@ def compute_metrics(y_true, y_prob, threshold=0.5):
     precision, recall, f1, _ = precision_recall_fscore_support(
         y_true, y_pred, average="binary", zero_division=0
     )
-    try:
-        auc = float(roc_auc_score(y_true, y_prob))
-    except Exception:
-        auc = 0.0
-    try:
-        mcc = float(matthews_corrcoef(y_true, y_pred))
-    except Exception:
-        mcc = 0.0
+    if len(np.unique(y_true)) != 2:
+        raise ValueError("ROC-AUC requires both classes in the evaluation split")
+    auc = float(roc_auc_score(y_true, y_prob))
+    mcc = float(matthews_corrcoef(y_true, y_pred))
 
     return {
         "accuracy": float(acc),

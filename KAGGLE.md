@@ -1,12 +1,12 @@
-# Kaggle
-Bật GPU và Internet; giải nén ZIP, cd vào thư mục dự án.
+# Kaggle – hướng dẫn
+
+Bật GPU và Internet. Giải nén ZIP, cd vào thư mục project.
 
 1. `!nvidia-smi`
 2. `!pip install -r requirements.txt`
-3. `!bash scripts/run_pipeline.sh`
+3. Cung cấp ba JSONL gốc trong `data/raw` (juliet, bigvul, nvd; trường code, label, language). Script tải dữ liệu hiện dùng nguồn thay thế chưa xác minh; không tự động chạy trong pipeline.
+4. `!bash scripts/run_pipeline.sh`
 
-Nguồn: Juliet GitHub arichardson (commit được khóa trong data/source_cache/juliet.commit ở lần tải đầu); Big-Vul Drive ID do người dùng cung cấp (CSV func_before/vul, có thể nằm trong ZIP); NVD thay thế bằng SecVulEval revision fbd4f1dc37c9a4653fad4ebd048e3f408602e444, không phải tập gốc 28.524 mẫu. Devign không thuộc Table II–V của CĐ2 nên không được tải. Không tự cập nhật hoặc nhân bản dữ liệu. Giữ data/raw/sources.json và data/source_cache giữa các phiên để tái sử dụng snapshot. Big-Vul chưa xác minh định dạng file Drive thực tế; nếu không đúng CSV/ZIP, script báo lỗi. Juliet chỉ lấy hàm good/bad có tên rõ ràng, số lượng có thể khác bài báo; ngôn ngữ Big-Vul không xác định dùng parser C++.
+`outputs/` chứa Table II–V tính từ dữ liệu và dự đoán thật; Table III có thêm CSV mean/SD, Table V có SD. Table IV kế thừa Table III. `artifacts/models/` chứa trọng số mới. `paper_tables/` chứa bảng tham chiếu độc lập, có SOURCE.txt. Không ép giá trị và không tạo dao động giả.
 
-outputs/ chứa kết quả thực nghiệm thực tế; paper_tables/ chứa các bảng tham chiếu gốc (export độc lập). Không ép chỉ số. Table III, V tính mean và SD; IV kế thừa III. Ngưỡng ±0.01 dùng để so sánh, không dùng để sinh số liệu.
-
-Chưa chạy GPU hay tải toàn bộ dữ liệu; nhánh DFG của bản trước chưa được hoàn thiện trong bản cập nhật nguồn dữ liệu này. 30 lượt huấn luyện có thể vượt giới hạn Kaggle.
+Chưa chạy trên GPU Kaggle; kiểm tra tương thích thư viện và nguồn dữ liệu. 30 lượt training có thể vượt giới hạn phiên và dung lượng.

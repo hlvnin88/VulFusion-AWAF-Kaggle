@@ -8,4 +8,3 @@ pyyaml>=6.0
 tqdm>=4.66.0
 numpy>=1.24.0,<2.1
 tree_sitter>=0.21.3,<0.22
-gdown==5.2.0

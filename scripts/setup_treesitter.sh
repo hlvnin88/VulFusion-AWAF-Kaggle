@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-set -e
-
+set -euo pipefail
+cd "$(dirname "$0")/.."
 mkdir -p vendor build
-
-if [ ! -d "vendor/tree-sitter-c" ]; then
-  git clone --branch v0.23.0 https://github.com/tree-sitter/tree-sitter-c vendor/tree-sitter-c
-fi
-if [ ! -d "vendor/tree-sitter-cpp" ]; then
-  git clone --branch v0.23.0 https://github.com/tree-sitter/tree-sitter-cpp vendor/tree-sitter-cpp
-fi
-
-python -m src.dfg.build_languages \
-  --output build/my-languages.so \
-  --repos vendor/tree-sitter-c vendor/tree-sitter-cpp
-
-echo "[OK] Built build/my-languages.so"
+for spec in 'c v0.20.8' 'cpp v0.20.5'; do
+ read -r lang version <<< "$spec"
+ if [[ ! -d vendor/tree-sitter-$lang/.git ]]; then
+  git clone --depth 1 --branch "$version" "https://github.com/tree-sitter/tree-sitter-$lang" "vendor/tree-sitter-$lang"
+ else
+  git -C "vendor/tree-sitter-$lang" checkout "$version"
+ fi
+done
+printf '#!/bin/sh\nexec gcc -std=c11 -include assert.h "$@"\n' > build/tree_sitter_cc
+chmod +x build/tree_sitter_cc
+rm -f build/my-languages.so
+CC="$PWD/build/tree_sitter_cc" python -m src.dfg.build_languages --output build/my-languages.so --repos vendor/tree-sitter-c vendor/tree-sitter-cpp

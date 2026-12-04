@@ -2,6 +2,7 @@
 import argparse, csv, hashlib, json, re, subprocess, sys, zipfile
 from pathlib import Path
 import gdown
+from tqdm import tqdm
 from datasets import load_dataset
 from tree_sitter import Parser, Language
 
@@ -45,7 +46,7 @@ def bigvul_csv(f):
     reader = csv.DictReader(f)
     if not {'func_before','vul'} <= set(reader.fieldnames or []):
         raise ValueError('Expected Big-Vul CSV fields func_before and vul; inspect supplied Drive file')
-    for r in reader:
+    for r in tqdm(reader,desc='Big-Vul extraction'):
         if r['vul'] not in ('0','1') or not r['func_before']: continue
         lang = language(r.get('file_name') or r.get('file_path') or r.get('filepath') or '')
         if lang is None:
@@ -70,7 +71,7 @@ def juliet(cache, so):
     parsers={}
     for lang in ('c','cpp'):
         p=Parser(); p.set_language(Language(str(so),lang)); parsers[lang]=p
-    for file in sorted((repo/'testcases').rglob('*')):
+    for file in tqdm(sorted((repo/'testcases').rglob('*')),desc='Juliet extraction'):
         lang=language(file)
         if not file.is_file() or lang is None or file.suffix.lower() in ('.hpp','.hh','.hxx'): continue
         data=file.read_bytes(); tree=parsers[lang].parse(data)
@@ -89,7 +90,7 @@ def juliet(cache, so):
             yield {'code':data[node.start_byte:node.end_byte].decode('utf-8',errors='replace'),'label':int(m[1]=='bad'),'language':lang}
 
 def nvd():
-    for r in load_dataset(NVD_REPO,revision=NVD_REV,split='train'):
+    for r in tqdm(load_dataset(NVD_REPO,revision=NVD_REV,split='train'),desc='SecVulEval extraction'):
         lang=language(r['filepath'])
         if lang and isinstance(r['is_vulnerable'],bool) and r['func_body']:
             yield {'code':r['func_body'],'label':int(r['is_vulnerable']),'language':lang}

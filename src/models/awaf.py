@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+from src.progress import component
 
 
 class AWAFModule(nn.Module):
@@ -17,7 +18,10 @@ class AWAFModule(nn.Module):
         self.proj = nn.Linear(emb_dim * 2, 1)
 
     def forward(self, e_c: torch.Tensor, e_g: torch.Tensor):
-        h = torch.cat([e_c, e_g], dim=-1)          # (B, 2D)
-        alpha = torch.sigmoid(self.proj(h))        # (B, 1)
-        fused = alpha * e_c + (1.0 - alpha) * e_g  # broadcast
+        with component("Feature concatenation", e_c):
+            h = torch.cat([e_c, e_g], dim=-1)
+        with component("Adaptive weight calculation: sigmoid", e_c):
+            alpha = torch.sigmoid(self.proj(h))
+        with component("Adaptive weighted fusion", e_c):
+            fused = alpha * e_c + (1.0 - alpha) * e_g
         return fused, alpha.squeeze(-1)
