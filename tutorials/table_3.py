@@ -33,7 +33,7 @@ class PublishedBenchmark:
             {'selector': 'th', 'props': [('background-color', '#17365d'), ('color', 'white'), ('padding', '10px')]},
             {'selector': 'td', 'props': [('padding', '10px'), ('text-align', 'center')]}
         ]).to_html()
-        return ('<h3>TABLE III — ORIGINAL STUDY BENCHMARK</h3>'
+        return ('<h3>TABLE III — EXPERIMENTAL RESULTS OF THE PROPOSED MODELS</h3>'
                 '<p>Published values revealed after completed test evaluations. '
                 'These are not measurements from the current run. '
                 'The current NVD substitute is SecVulEval.</p>'
