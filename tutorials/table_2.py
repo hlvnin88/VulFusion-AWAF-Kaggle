@@ -187,7 +187,7 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
     finally:
         stop.set(); thread.join(timeout=2); render()
     import pandas as pd
-    for title,path in [('TABLE II — ORIGINAL STUDY DATASETS', ROOT / 'artifacts/reference_results/table_2.csv')]:
+    for title,path in [('TABLE II — BENCHMARK DATASETS USED IN THIS STUDY', ROOT / 'artifacts/reference_results/table_2.csv')]:
         table=pd.read_csv(path)
         display(HTML(f'<h3 style="text-align:center">{title}</h3>'))
         display(table.style.hide(axis='index').format({c:'{:,.0f}' for c in table.select_dtypes(include='number').columns}).set_table_styles([{'selector':'th','props':[('background-color','#17365d'),('color','white'),('padding','12px')]},{'selector':'td','props':[('padding','12px'),('text-align','center')]}]))
