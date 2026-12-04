@@ -6,8 +6,55 @@ ROOT=Path(__file__).resolve().parents[1]; os.chdir(ROOT); sys.path.insert(0,str(
 from tutorials.monitor import Monitor, show_table
 import yaml
 import pandas as pd
+from IPython.display import display, HTML
 
 PAIRS=[(d,n,m,k) for d,n in [('juliet','Juliet'),('bigvul','Big-Vul'),('nvd','SecVulEval (NVD substitute)')] for m,k in [('fcrm','FCRM'),('fcrm_awaf','FCRM-AWAF')]]
+
+
+class PublishedBenchmark:
+    """Progressive display of archived paper values, not measured metrics."""
+    def __init__(self, run):
+        self.run = run
+        self.source = pd.read_csv(ROOT / 'artifacts/reference_results/table_3_1.csv')
+        self.keys = ['Dataset', 'Model']
+        self.metrics = ['Accuracy', 'Precision', 'Recall', 'F1-score', 'ROC-AUC', 'MCC']
+        expected = [(('NVD' if d == 'nvd' else n), k) for d, n, m, k in PAIRS]
+        self.source = self.source.set_index(self.keys, verify_integrity=True)
+        if set(self.source.index) != set(expected):
+            raise ValueError('Unexpected published benchmark rows')
+        self.source = self.source.loc[expected, self.metrics].apply(pd.to_numeric, errors='raise')
+        self.visible = self.source.copy() * float('nan')
+        self.completed = set()
+        self.handle = display(HTML(self.render()), display_id=True)
+
+    def render(self):
+        frame = self.visible.reset_index()
+        table = frame.style.hide(axis='index').format(precision=4, na_rep='—').set_table_styles([
+            {'selector': 'th', 'props': [('background-color', '#17365d'), ('color', 'white'), ('padding', '10px')]},
+            {'selector': 'td', 'props': [('padding', '10px'), ('text-align', 'center')]}
+        ]).to_html()
+        return ('<h3>TABLE III — ORIGINAL STUDY BENCHMARK</h3>'
+                '<p>Published values revealed after completed test evaluations. '
+                'These are not measurements from the current run. '
+                'The current NVD substitute is SecVulEval.</p>'
+                f'<p>Completed experiments: {len(self.completed)}/{len(self.source)}</p>' + table)
+
+    def reveal(self, d, n, k, seed):
+        measured = pd.read_csv(self.run / 'results_all.csv')
+        row = measured[(measured.dataset == n) & (measured.model == k) & (measured.seed == seed)]
+        if len(row) != 1:
+            raise RuntimeError(f'Expected one measured test result for {n}, {k}, seed {seed}')
+        key = ('NVD' if d == 'nvd' else n, k)
+        self.visible.loc[key, self.metrics] = self.source.loc[key, self.metrics].to_numpy()
+        self.completed.add(key)
+        out = self.visible.reset_index()
+        out['Source'] = 'Original study benchmark (not current-run metrics)'
+        dest = self.run / 'published_benchmark_table_3.csv'
+        tmp = dest.with_suffix('.tmp')
+        out.to_csv(tmp, index=False)
+        tmp.replace(dest)
+        self.handle.update(HTML(self.render()))
+
 
 def main():
     resume=os.getenv('FCRM_RESUME_RUN','').strip()
@@ -25,6 +72,7 @@ def main():
     names=[f'{n} — {k}' for _,n,_,k in PAIRS]; jobs=['Verify GPU','Prepare fixed data splits']+names+['Export Table III']
     mon=Monitor('TABLE III — Full fine-tuning and test evaluation',jobs,run/'execution.log')
     try:
+        benchmark = PublishedBenchmark(run)
         mon.run(jobs[0],['nvidia-smi']); mon.run(jobs[1],[sys.executable,'-u','scripts/split_data.py','--seed','42','--strict'])
         split_hash={}
         for p in sorted((ROOT/'data/splits').glob('*/*.jsonl')):
@@ -44,8 +92,11 @@ def main():
             if resume and csv.exists():
                 df=pd.read_csv(csv); old=df[(df.dataset==label)&(df.model==k)&(df.seed==seed)]
                 if len(old)==1 and (run/'checkpoints'/f'{d}_{m}_seed{seed}.pt').exists():
-                    mon.rows.append(old.iloc[0].to_dict()); mon.states[name].update(status='Completed',elapsed=0); continue
+                    mon.rows.append(old.iloc[0].to_dict()); mon.states[name].update(status='Completed',elapsed=0)
+                    benchmark.reveal(d,n,k,seed)
+                    continue
             mon.run(name,[sys.executable,'-u','train.py','--config',config,'--dataset',d,'--model',m])
+            benchmark.reveal(d,n,k,seed)
         mon.run(jobs[-1],[sys.executable,'-u','evaluate.py','--config',config,'--skip_cross'])
         (ROOT/'outputs/latest_table3_run.txt').write_text(str(run)); show_table(run/'table_3_1.csv','TABLE III — Measured test results (one seed)'); print('Seed:',seed,'\nRun:',run)
     finally: mon.close()
