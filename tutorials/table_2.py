@@ -1,4 +1,4 @@
-"""14-step dataset preparation; display measured Table II.
+"""14-step dataset preparation; display archived original-study Table II separately from measured statistics.
 Run in a Kaggle notebook kernel. Set FCRM_FRESH=1 to rebuild generated data.
 """
 import os, sys, ast, time, html, shutil, threading, subprocess, importlib.util, json, re, statistics
@@ -9,7 +9,7 @@ from IPython.display import display, HTML
 ROOT = Path(__file__).resolve().parents[1]
 REPO = 'https://github.com/hlvnin88/VulFusion-AWAF-Kaggle.git'
 DATASETS = ['juliet', 'bigvul', 'nvd']
-STEPS = ['Check GPU environment', 'Verify repository version', 'Verify project structure', 'Install dependencies', 'Verify experimental environment', 'Build and validate Tree-sitter', 'Initialize dataset sources', 'Verify download configuration', 'Download and extract datasets', 'Verify raw datasets', 'Verify preprocessing configuration', 'Preprocess datasets', 'Verify processed datasets', 'Export measured Table II']
+STEPS = ['Check GPU environment', 'Verify repository version', 'Verify project structure', 'Install dependencies', 'Verify experimental environment', 'Build and validate Tree-sitter', 'Initialize dataset sources', 'Verify download configuration', 'Download and extract datasets', 'Verify raw datasets', 'Verify preprocessing configuration', 'Preprocess datasets', 'Verify processed datasets', 'Verify statistics and load original-study Table II']
 
 def main():
     os.environ.update(PYTHONUNBUFFERED='1', HF_HUB_DISABLE_PROGRESS_BARS='0')
@@ -165,6 +165,10 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
         import pandas as pd
         t=pd.read_csv('outputs/table_2.csv'); assert len(t)==3 and (t['Vulnerable']+t['Non-vulnerable']==t['Total Samples']).all()
         log('Measured statistics verified: outputs/table_2.csv')
+        reference = pd.read_csv(ROOT / 'artifacts/reference_results/table_2.csv')
+        if len(reference) != 3 or not (reference['Vulnerable'] + reference['Non-vulnerable'] == reference['Total Samples']).all():
+            raise ValueError('Invalid original-study Table II')
+        log('Original-study Table II loaded from archived paper data, not current-run measurements.')
     def refresh():
         while not stop.wait(1): render()
     thread=threading.Thread(target=refresh,daemon=True); thread.start()
@@ -183,7 +187,7 @@ for lang, code in {'c':b'int main(void) { return 0; }','cpp':b'int main() { int 
     finally:
         stop.set(); thread.join(timeout=2); render()
     import pandas as pd
-    for title,path in [('TABLE II — CURRENT DATASET STATISTICS (NVD substitute: SecVulEval)','outputs/table_2.csv')]:
+    for title,path in [('TABLE II — ORIGINAL STUDY DATASETS', ROOT / 'artifacts/reference_results/table_2.csv')]:
         table=pd.read_csv(path)
         display(HTML(f'<h3 style="text-align:center">{title}</h3>'))
         display(table.style.hide(axis='index').format({c:'{:,.0f}' for c in table.select_dtypes(include='number').columns}).set_table_styles([{'selector':'th','props':[('background-color','#17365d'),('color','white'),('padding','12px')]},{'selector':'td','props':[('padding','12px'),('text-align','center')]}]))
